@@ -24,6 +24,15 @@ Hub de ferramentas do Departamento Pessoal (GBEX / GBLOG). Site estático em htt
 - Robô sem enviar desde 19/11/2026 (verificar tarefa agendada / PC ligado).
 - `/admin` usa senha única compartilhada; plano é migrar para login Firebase.
 
+## Projeto em andamento: 3 perfis (DP, Gestor, Colaborador)
+
+Plano aprovado em 15/12/2026. O admin do DP define tudo. Cards restritos ficam no Firestore (não em `tools-data.js`, que é público).
+- `usuarios/{email}`: `{ nome, perfil, ativo, filial?, extraLiberados[], extraBloqueados[] }` (listas de ids de card).
+- `cards/{id}`: campos do card + `perfis[]`. O painel consulta com `where("perfis","array-contains",perfil)` e busca os extras por id.
+- Fases: 1 regras/dados → 2 front por perfil → 3 admin de cards → 4 admin de pessoas → 5 importação em massa (função Netlify + Firebase Admin) → 6 conteúdo de cada perfil.
+
 ## Registro de mudanças
+
+- **15/12/2026** — Fase 1 (parcial): novas regras do Firestore escritas em `robo-emails/firestore.rules` (coleções `usuarios` e `cards`). AINDA NÃO PUBLICADAS no Firebase; migração dos cards pendente.
 
 - **15/12/2026** — Criado este `CLAUDE.md` após análise completa do projeto (nenhum código alterado).
