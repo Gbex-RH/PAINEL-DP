@@ -1,25 +1,26 @@
-// Admin do Painel DP. Só funciona no site publicado (depende da função
-// serverless em netlify/functions/tools.js) — por isso pode usar JS
-// moderno livremente, ao contrário de assets/js/app.js, que precisa
-// funcionar também abrindo index.html por duplo clique (file://).
+// Admin do Painel DP. Entra com o login Firebase do administrador e grava os
+// cards direto no Firestore (coleção "cards"), com a lista de perfis que
+// podem ver cada um (DP / Gestor / Colaborador). Não usa mais senha única
+// nem commit no GitHub: o que for salvo vale na hora.
 //
 // As edições NÃO são gravadas uma a uma: o formulário só "aplica" a
 // mudança num rascunho local (state.draft). O botão "Salvar tudo" envia
-// todas as alterações pendentes de uma vez, num único commit.
+// todas as alterações pendentes de uma vez.
 (function () {
   "use strict";
 
-  const API_URL = "/.netlify/functions/tools";
+  const PERFIS = { dp: "DP", gestor: "Gestor", colaborador: "Colaborador" };
 
   const state = {
-    password: "",
-    server: [], // lista como está no GitHub
+    server: [], // lista como está no Firestore
     draft: [], // lista com as alterações aplicadas e ainda não salvas
     pending: new Map(), // id -> "new" | "edited" | "deleted"
-    sha: null, // sha do tools-data.js carregado — usado pra detectar edição concorrente
     editingId: null, // null = criando uma ferramenta nova
     saving: false,
   };
+
+  let auth = null;
+  let db = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -37,49 +38,68 @@
 
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
-  async function api(method, body) {
-    const res = await fetch(API_URL, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "x-admin-password": state.password,
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.error || `Erro ${res.status}`);
-      err.status = res.status;
-      throw err;
+  function errorText(err) {
+    if (err && err.code === "permission-denied") {
+      return "Sem permissão no Firestore. Confirme se as regras novas foram publicadas no Firebase.";
     }
-    return data;
+    if (err && err.code === "unavailable") return "Sem conexão com o Firebase. Tente de novo.";
+    return (err && err.message) || "Erro inesperado.";
   }
 
-  function loadFromServer(data) {
-    state.server = data.tools;
-    state.draft = clone(data.tools);
-    state.sha = data.sha;
+  async function loadFromServer() {
+    const snap = await db.collection("cards").get();
+    const tools = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    state.server = tools;
+    state.draft = clone(tools);
     state.pending.clear();
   }
 
   /* ---------- gate (login) ---------- */
 
-  async function handleGateSubmit(e) {
-    e.preventDefault();
-    const pwd = $("gate-password").value;
-    $("gate-error").hidden = true;
-
-    try {
-      state.password = pwd;
-      loadFromServer(await api("GET"));
-      $("gate-screen").hidden = true;
-      $("admin-app").hidden = false;
-      resetForm();
-    } catch (err) {
-      state.password = "";
-      $("gate-error").textContent = err.message;
+  function showGate(msg) {
+    $("admin-app").hidden = true;
+    $("gate-screen").hidden = false;
+    if (msg) {
+      $("gate-error").textContent = msg;
       $("gate-error").hidden = false;
     }
+  }
+
+  async function enterAdmin() {
+    try {
+      await loadFromServer();
+    } catch (err) {
+      showGate(errorText(err));
+      return;
+    }
+    $("gate-screen").hidden = true;
+    $("admin-app").hidden = false;
+    $("gate-error").hidden = true;
+    resetForm();
+  }
+
+  async function handleGateSubmit(e) {
+    e.preventDefault();
+    $("gate-error").hidden = true;
+    const btn = $("gate-submit");
+    btn.disabled = true;
+    try {
+      await auth.signInWithEmailAndPassword($("gate-email").value.trim(), $("gate-password").value);
+    } catch (err) {
+      $("gate-error").textContent = "E-mail ou senha incorretos.";
+      $("gate-error").hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function onAuth(user) {
+    if (!user) return showGate();
+    if (String(user.email || "").toLowerCase() !== PAINEL_ADMIN_EMAIL) {
+      auth.signOut();
+      return showGate("Esta conta não é de administrador.");
+    }
+    enterAdmin();
   }
 
   /* ---------- barra de alterações pendentes ---------- */
@@ -94,9 +114,8 @@
     $("btn-discard-all").disabled = state.saving;
   }
 
-  function showSaveError(message, canReload) {
+  function showSaveError(message) {
     $("pending-error").textContent = message;
-    $("btn-reload-keep").hidden = !canReload;
     $("pending-error-box").hidden = false;
   }
 
@@ -111,7 +130,7 @@
         changes.push({ op: "delete", id });
       } else {
         const tool = state.draft.find((t) => t.id === id);
-        if (tool) changes.push({ op: kind === "new" ? "create" : "update", id, tool });
+        if (tool) changes.push({ op: "set", id, tool });
       }
     });
     return changes;
@@ -123,44 +142,28 @@
     state.saving = true;
     renderPendingBar();
     try {
-      loadFromServer(await api("POST", { action: "batch", changes: buildChanges(), sha: state.sha }));
-      const editing = state.editingId && state.draft.find((t) => t.id === state.editingId);
+      const changes = buildChanges();
+      for (let i = 0; i < changes.length; i += 400) {
+        const batch = db.batch();
+        changes.slice(i, i + 400).forEach((ch) => {
+          const ref = db.collection("cards").doc(ch.id);
+          if (ch.op === "delete") batch.delete(ref);
+          else batch.set(ref, ch.tool);
+        });
+        await batch.commit();
+      }
+      const keep = state.editingId;
+      await loadFromServer();
+      const editing = keep && state.draft.find((t) => t.id === keep);
       if (editing) loadToolIntoForm(editing);
       else resetForm();
-      showFormMsg("success", "Tudo salvo! O Netlify publica as mudanças em ~1 min.");
+      showFormMsg("success", "Tudo salvo! As mudanças já valem no painel.");
     } catch (err) {
-      showSaveError(err.message, err.status === 409);
+      showSaveError(errorText(err));
     } finally {
       state.saving = false;
       renderPendingBar();
     }
-  }
-
-  // Depois de um 409 (alguém salvou nesse meio-tempo): recarrega a lista do
-  // servidor e reaplica por cima as alterações pendentes desta tela.
-  async function reloadKeepingChanges() {
-    const changes = buildChanges();
-    try {
-      loadFromServer(await api("GET"));
-    } catch (err) {
-      showSaveError(err.message, false);
-      return;
-    }
-    changes.forEach((ch) => {
-      const idx = state.draft.findIndex((t) => t.id === ch.id);
-      if (ch.op === "delete") {
-        if (idx !== -1) state.pending.set(ch.id, "deleted");
-      } else if (ch.op === "update" && idx !== -1) {
-        state.draft[idx] = ch.tool;
-        state.pending.set(ch.id, "edited");
-      } else {
-        if (idx === -1) state.draft.push(ch.tool);
-        state.pending.set(ch.id, idx === -1 ? "new" : "edited");
-      }
-    });
-    hideSaveError();
-    resetForm();
-    showFormMsg("success", "Lista recarregada e suas alterações reaplicadas. Revise e clique em Salvar tudo.");
   }
 
   function discardAll() {
@@ -171,15 +174,48 @@
     resetForm();
   }
 
+  /* ---------- importar os cards que hoje estão no arquivo público ---------- */
+
+  function importCurrent() {
+    if (typeof TOOLS === "undefined") return showFormMsg("error", "Não foi possível ler os cards atuais.");
+    let added = 0;
+    TOOLS.forEach((t) => {
+      if (state.draft.some((d) => d.id === t.id)) return;
+      const card = clone(t);
+      card.perfis = ["dp"]; // começa só para o DP; o admin libera para os outros depois
+      state.draft.push(card);
+      state.pending.set(card.id, "new");
+      added += 1;
+    });
+    resetForm();
+    showFormMsg(
+      added ? "success" : "error",
+      added
+        ? `${added} card(s) importado(s) só para o perfil DP. Clique em "Salvar tudo" para gravar.`
+        : "Todos os cards atuais já estão na lista."
+    );
+  }
+
   /* ---------- lista de ferramentas ---------- */
 
   const PENDING_LABEL = { new: "novo", edited: "editado", deleted: "excluído" };
+
+  function perfisText(tool) {
+    const p = (tool.perfis || []).map((x) => PERFIS[x]).filter(Boolean);
+    return p.length ? p.join(", ") : "ninguém";
+  }
 
   function renderToolsList() {
     const container = $("tools-list");
     const sorted = [...state.draft].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
 
     container.innerHTML = "";
+    if (sorted.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "Nenhum card ainda. Use \"Importar cards atuais\" ou crie um novo.";
+      container.appendChild(p);
+    }
     sorted.forEach((tool) => {
       const kind = state.pending.get(tool.id);
       const row = document.createElement("div");
@@ -207,7 +243,7 @@
         row.querySelector(".tool-row-name").appendChild(tag);
       }
       row.querySelector(".tool-row-meta").textContent =
-        tool.category + " · " + (tool.status === "hosted" ? "Acesso direto" : "Uso local");
+        tool.category + " · " + (tool.status === "hosted" ? "Acesso direto" : "Uso local") + " · Vê: " + perfisText(tool);
 
       if (kind === "deleted") {
         row.querySelector(".btn-undo").addEventListener("click", () => undoDelete(tool));
@@ -244,7 +280,6 @@
     el.hidden = false;
   }
 
-  // Mostra ao lado do campo "Ícone" o desenho do ícone escolhido.
   function updateIconPreview() {
     const use = $("icon-preview-use");
     if (use) use.setAttribute("href", "#icon-" + $("f-icon").value);
@@ -256,6 +291,18 @@
     $("fieldset-local").hidden = status !== "local";
   }
 
+  function setPerfisChecked(list) {
+    document.querySelectorAll("[data-perfil]").forEach((cb) => {
+      cb.checked = list.includes(cb.getAttribute("data-perfil"));
+    });
+  }
+
+  function getPerfisChecked() {
+    return [...document.querySelectorAll("[data-perfil]")]
+      .filter((cb) => cb.checked)
+      .map((cb) => cb.getAttribute("data-perfil"));
+  }
+
   function resetForm() {
     state.editingId = null;
     $("form-title").textContent = "Nova ferramenta";
@@ -265,6 +312,7 @@
     $("f-icon").value = "layout-dashboard";
     updateIconPreview();
     $("f-card-size").value = "medium";
+    setPerfisChecked(["dp"]);
     const maxOrder = state.draft.reduce((max, t) => Math.max(max, Number(t.order) || 0), 0);
     $("f-order").value = maxOrder + 10;
     $("btn-delete-tool").hidden = true;
@@ -292,6 +340,7 @@
     $("f-card-size").value = tool.cardSize || "medium";
     $("f-order").value = tool.order;
     $("f-status").value = tool.status;
+    setPerfisChecked(tool.perfis || []);
 
     $("f-hosted-url").value = tool.hosted ? tool.hosted.url || "" : "";
     $("f-hosted-authnote").value = tool.hosted ? tool.hosted.authNote || "" : "";
@@ -319,6 +368,7 @@
       version: $("f-version").value.trim() || null,
       cardSize: $("f-card-size").value,
       order: Number($("f-order").value) || 999,
+      perfis: getPerfisChecked(),
       status,
       hosted:
         status === "hosted"
@@ -337,8 +387,6 @@
     };
   }
 
-  // Mesmas regras do servidor (validateTool), pra avisar já ao aplicar —
-  // o servidor valida de novo no "Salvar tudo".
   function validateLocally(tool) {
     const errors = [];
     const isHttp = (u) => {
@@ -349,7 +397,9 @@
         return false;
       }
     };
+    if (!tool.name || !tool.description || !tool.category) errors.push("Nome, descrição e categoria são obrigatórios.");
     if (/[<>]/.test(JSON.stringify(tool))) errors.push("Os campos não podem conter < ou >.");
+    if (tool.perfis.length === 0) errors.push("Marque pelo menos um perfil que pode ver o card.");
     if (tool.status === "hosted" && !isHttp(tool.hosted.url)) {
       errors.push("A URL deve começar com http(s)://.");
     }
@@ -391,7 +441,6 @@
 
   function deleteTool(tool) {
     if (state.pending.get(tool.id) === "new") {
-      // nunca foi salvo: basta tirar do rascunho
       state.draft = state.draft.filter((t) => t.id !== tool.id);
       state.pending.delete(tool.id);
     } else {
@@ -411,8 +460,18 @@
   }
 
   function init() {
+    if (typeof firebase === "undefined" || typeof PAINEL_FIREBASE_CONFIG === "undefined") {
+      showGate("Não foi possível carregar o Firebase. Verifique a internet.");
+      return;
+    }
+    firebase.initializeApp(PAINEL_FIREBASE_CONFIG);
+    auth = firebase.auth();
+    db = firebase.firestore();
+
     $("gate-form").addEventListener("submit", handleGateSubmit);
+    $("btn-logout").addEventListener("click", () => auth.signOut());
     $("btn-new-tool").addEventListener("click", resetForm);
+    $("btn-import").addEventListener("click", importCurrent);
     $("tool-form").addEventListener("submit", handleFormSubmit);
     $("btn-delete-tool").addEventListener("click", () => {
       const tool = state.draft.find((t) => t.id === state.editingId);
@@ -422,13 +481,13 @@
     $("f-icon").addEventListener("change", updateIconPreview);
     $("btn-save-all").addEventListener("click", saveAll);
     $("btn-discard-all").addEventListener("click", discardAll);
-    $("btn-reload-keep").addEventListener("click", reloadKeepingChanges);
     window.addEventListener("beforeunload", (e) => {
       if (state.pending.size > 0) {
         e.preventDefault();
         e.returnValue = "";
       }
     });
+    auth.onAuthStateChanged(onAuth);
   }
 
   document.addEventListener("DOMContentLoaded", init);

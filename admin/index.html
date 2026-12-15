@@ -57,10 +57,12 @@
 <div id="gate-screen" class="gate-screen">
   <form id="gate-form" class="gate-card">
     <h1>Painel DP — Admin</h1>
-    <p class="muted">Entre com a senha de administrador para adicionar, editar ou remover ferramentas.</p>
+    <p class="muted">Entre com o e-mail e a senha de administrador para gerenciar os cards e quem pode ver cada um.</p>
+    <label for="gate-email">E-mail</label>
+    <input type="email" id="gate-email" name="email" autocomplete="username" required />
     <label for="gate-password">Senha</label>
     <input type="password" id="gate-password" name="password" autocomplete="current-password" required />
-    <button type="submit" class="btn-primary">Entrar</button>
+    <button type="submit" class="btn-primary" id="gate-submit">Entrar</button>
     <p id="gate-error" class="error-msg" hidden></p>
   </form>
 </div>
@@ -69,9 +71,12 @@
   <header class="admin-header">
     <div>
       <h1>Painel DP — Admin</h1>
-      <p class="muted">Faça quantas alterações quiser e clique em <strong>Salvar tudo</strong>: elas viram um único commit no GitHub e o Netlify publica em ~1 min.</p>
+      <p class="muted">Faça quantas alterações quiser e clique em <strong>Salvar tudo</strong>: vale na hora. Em cada card, marque quais perfis (DP, Gestor, Colaborador) podem vê-lo.</p>
     </div>
-    <a href="../index.html" class="btn-secondary" target="_blank" rel="noopener">Ver painel público</a>
+    <div class="header-actions">
+      <a href="../index.html" class="btn-secondary" target="_blank" rel="noopener">Ver painel</a>
+      <button type="button" id="btn-logout" class="btn-secondary">Sair</button>
+    </div>
   </header>
 
   <div id="pending-bar" class="pending-bar" role="status" hidden>
@@ -90,7 +95,10 @@
     <section class="tools-panel">
       <div class="tools-panel-head">
         <h2>Ferramentas</h2>
-        <button type="button" id="btn-new-tool" class="btn-primary">+ Nova ferramenta</button>
+        <div class="header-actions">
+          <button type="button" id="btn-import" class="btn-secondary" title="Copia para cá os cards que estão hoje no arquivo do site (só para o perfil DP)">Importar cards atuais</button>
+          <button type="button" id="btn-new-tool" class="btn-primary">+ Nova ferramenta</button>
+        </div>
       </div>
       <div id="tools-list" class="tools-list"></div>
     </section>
@@ -180,6 +188,14 @@
           </div>
         </div>
 
+        <fieldset class="field perfis-field">
+          <legend>Quem pode ver este card</legend>
+          <p class="field-help">Só quem entrar com um destes perfis vê o card. Exceções por pessoa ficam na tela de pessoas.</p>
+          <label class="check"><input type="checkbox" data-perfil="dp" /> DP</label>
+          <label class="check"><input type="checkbox" data-perfil="gestor" /> Gestor</label>
+          <label class="check"><input type="checkbox" data-perfil="colaborador" /> Colaborador</label>
+        </fieldset>
+
         <div class="field">
           <label for="f-status">Forma de acesso</label>
           <p class="field-help">"Acesso direto": a ferramenta tem um link na internet. "Uso local": roda só no computador da pessoa (arquivo ou programa).</p>
@@ -237,6 +253,11 @@
   </div>
 </div>
 
+<script src="../assets/js/firebase-config.js"></script>
+<script src="../assets/js/tools-data.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>
