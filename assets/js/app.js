@@ -13,6 +13,17 @@
   var THEMES = ["constelacao", "clara", "asfalto", "contraste"];
   var THEME_KEY = "painelDpTheme";
   var searchTimer = null;
+  // cards extras vindos do Firestore conforme o perfil de quem entrou (ver emails-panel.js)
+  var extraTools = [];
+
+  function allTools() {
+    var ids = {};
+    return TOOLS.concat(extraTools).filter(function (t) {
+      if (ids[t.id]) return false; // o card do Firestore não duplica um card público de mesmo id
+      ids[t.id] = true;
+      return true;
+    });
+  }
 
   function normalize(str) {
     return (str || "")
@@ -25,7 +36,7 @@
   function getCategories() {
     var seen = {};
     var list = [];
-    TOOLS.forEach(function (t) {
+    allTools().forEach(function (t) {
       if (!seen[t.category]) {
         seen[t.category] = true;
         list.push(t.category);
@@ -43,7 +54,7 @@
   }
 
   function getFilteredSortedTools() {
-    var list = TOOLS.filter(function (t) {
+    var list = allTools().filter(function (t) {
       if (state.category !== "all" && t.category !== state.category) return false;
       if (state.status !== "all" && t.status !== state.status) return false;
       if (!matchesSearch(t, state.search)) return false;
@@ -260,7 +271,7 @@
 
   function updateToolCount() {
     var el = document.getElementById("tool-count");
-    var n = TOOLS.length;
+    var n = allTools().length;
     el.textContent = n + (n === 1 ? " ferramenta" : " ferramentas");
   }
 
@@ -584,6 +595,19 @@
     });
     document.addEventListener("keydown", trapFocus);
   }
+
+  // usado por emails-panel.js: troca os cards extras (lista vazia = só os públicos)
+  window.PainelCards = {
+    set: function (list) {
+      extraTools = Array.isArray(list) ? list : [];
+      if (state.category !== "all" && getCategories().indexOf(state.category) === -1) {
+        state.category = "all"; // a categoria escolhida sumiu (ex.: saiu da conta)
+      }
+      updateToolCount();
+      renderChips();
+      renderGrid();
+    },
+  };
 
   document.addEventListener("DOMContentLoaded", init);
 })();

@@ -33,6 +33,8 @@ Plano aprovado em 15/12/2026. O admin do DP define tudo. Cards restritos ficam n
 
 ## Registro de mudanças
 
+- **15/12/2026** — Fase 2: após o login, `emails-panel.js` lê `usuarios/{email}` e carrega os cards do perfil (e exceções) do Firestore; `app.js` ganhou `window.PainelCards.set()` e junta esses cards aos públicos. Se as regras não estiverem publicadas ou a pessoa não tiver cadastro, mostra só os cards públicos (nada quebra). Botão "Admin" virou "Entrar". Testado local (cards extras aparecem/somem, sem erros). Falta testar com login real após publicar as regras.
+
 - **15/12/2026** — Fase 1 (parcial): novas regras do Firestore escritas em `robo-emails/firestore.rules` (coleções `usuarios` e `cards`). AINDA NÃO PUBLICADAS no Firebase; migração dos cards pendente.
 
 - **15/12/2026** — Criado este `CLAUDE.md` após análise completa do projeto (nenhum código alterado).

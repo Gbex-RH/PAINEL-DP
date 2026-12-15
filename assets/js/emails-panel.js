@@ -86,8 +86,10 @@
     if (logged) closeLogin(true);
     if (!logged) {
       hidePanel();
+      loadProfileCards(null, "");
       return;
     }
+    loadProfileCards(user, email);
     if (isAdmin) {
       showPanel();
       showAccessManager(true);
@@ -99,6 +101,92 @@
       if (auth.currentUser && d.exists && d.data().emails === true) showPanel();
       else hidePanel();
     }, function () { hidePanel(); });
+  }
+
+  /* ---------- cards por perfil (DP / Gestor / Colaborador) ----------
+     Cadastro: usuarios/{email}. Cards restritos: cards/{id} com "perfis".
+     Se algo falhar (regras ainda não publicadas, sem cadastro), o painel
+     segue mostrando só os cards públicos de tools-data.js. */
+  var PERFIS = { dp: "DP", gestor: "Gestor", colaborador: "Colaborador" };
+  var cardsToken = 0; // descarta respostas antigas se a pessoa sair/trocar de conta
+
+  function txt(v) { return typeof v === "string" ? v : ""; }
+
+  // garante o formato que app.js espera (um card malformado nunca quebra a página)
+  function cleanCard(id, d) {
+    if (!d || !txt(d.name) || !txt(d.description)) return null;
+    var status = d.status === "local" ? "local" : "hosted";
+    var card = {
+      id: id,
+      name: d.name,
+      description: d.description,
+      category: txt(d.category) || "Outros",
+      tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
+      icon: txt(d.icon) || "layout-dashboard",
+      highlight: txt(d.highlight) || null,
+      version: txt(d.version) || null,
+      cardSize: txt(d.cardSize) || "medium",
+      order: Number.isFinite(Number(d.order)) ? Number(d.order) : 999,
+      status: status,
+      hosted: null,
+      local: null
+    };
+    if (status === "hosted") {
+      if (!d.hosted || !txt(d.hosted.url)) return null;
+      card.hosted = { url: d.hosted.url, authNote: txt(d.hosted.authNote) || null };
+    } else {
+      var l = d.local || {};
+      card.local = {
+        reason: txt(l.reason),
+        steps: Array.isArray(l.steps) ? l.steps.map(String) : [],
+        path: txt(l.path),
+        command: txt(l.command) || null,
+        bestEffortUrl: txt(l.bestEffortUrl) || null
+      };
+    }
+    return card;
+  }
+
+  function setCards(list) {
+    if (window.PainelCards) window.PainelCards.set(list);
+  }
+
+  function loadProfileCards(user, email) {
+    var token = ++cardsToken;
+    if (!user) { setCards([]); return; }
+    var isAdm = email === PAINEL_ADMIN_EMAIL;
+    var show = function (cards, perfilTxt) {
+      if (token !== cardsToken) return;
+      setCards(cards);
+      var u = $("admin-user");
+      if (perfilTxt) u.textContent = (user.email || "") + " · " + perfilTxt;
+    };
+    if (isAdm) {
+      db.collection("cards").get().then(function (snap) {
+        show(snap.docs.map(function (d) { return cleanCard(d.id, d.data()); }).filter(Boolean), "Administrador");
+      }, function () { show([], ""); });
+      return;
+    }
+    db.collection("usuarios").doc(email).get().then(function (d) {
+      var u = d.exists ? d.data() : null;
+      if (!u || u.ativo !== true || !PERFIS[u.perfil]) { show([], ""); return; }
+      var bloqueados = Array.isArray(u.extraBloqueados) ? u.extraBloqueados : [];
+      var liberados = Array.isArray(u.extraLiberados) ? u.extraLiberados : [];
+      var porPerfil = db.collection("cards").where("perfis", "array-contains", u.perfil).get()
+        .then(function (snap) { return snap.docs; }, function () { return []; });
+      var extras = Promise.all(liberados.slice(0, 50).map(function (id) {
+        return db.collection("cards").doc(id).get().then(function (c) { return c.exists ? c : null; }, function () { return null; });
+      }));
+      return Promise.all([porPerfil, extras]).then(function (r) {
+        var vistos = {};
+        var cards = r[0].concat(r[1].filter(Boolean)).filter(function (c) {
+          if (vistos[c.id] || bloqueados.indexOf(c.id) !== -1) return false;
+          vistos[c.id] = true;
+          return true;
+        }).map(function (c) { return cleanCard(c.id, c.data()); }).filter(Boolean);
+        show(cards, PERFIS[u.perfil]);
+      });
+    }).catch(function () { show([], ""); });
   }
 
   /* ---------- quem pode ver os e-mails (só o admin gerencia) ---------- */
