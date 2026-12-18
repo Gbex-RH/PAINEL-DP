@@ -43,7 +43,11 @@
 
   function start() {
     loadSdk().then(initFirebase).catch(function () {
-      /* offline / file://: o botão Admin continua sendo um link normal */
+      // sem Firebase não há como entrar: a tela de entrada avisa o motivo
+      var e = document.getElementById("login-error");
+      if (e) e.textContent = "Não foi possível carregar o login. Verifique a internet e recarregue a página.";
+      var b = document.getElementById("login-submit");
+      if (b) b.disabled = true;
     });
   }
   if (document.readyState === "complete") setTimeout(start, 0);
@@ -83,7 +87,8 @@
     var email = logged ? String(user.email || "").toLowerCase() : "";
     var isAdmin = email === PAINEL_ADMIN_EMAIL;
     $("admin-manage").hidden = !isAdmin; // /admin (cards) é só do administrador
-    if (logged) closeLogin(true);
+    if (logged) { setGate(false); closeLogin(true); }
+    else setGate(true);
     if (!logged) {
       hidePanel();
       loadProfileCards(null, "");
@@ -262,7 +267,19 @@
     $("login-email").focus();
   }
 
+  // tela de entrada obrigatória: sem login, o painel não aparece e não fecha
+  function setGate(on) {
+    overlay.classList.toggle("gate", on);
+    $("login-close").hidden = on;
+    if (on) {
+      overlay.classList.add("visible");
+      setInert(true);
+      document.body.style.overflow = "hidden";
+    }
+  }
+
   function closeLogin(silent) {
+    if (overlay.classList.contains("gate")) return;
     if (!overlay.classList.contains("visible")) return;
     overlay.classList.remove("visible");
     setInert(false);
@@ -307,7 +324,10 @@
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
-    if (!sdkReady) return;
+    if (!sdkReady) {
+      errEl.textContent = "O login ainda está carregando. Tente de novo em alguns segundos.";
+      return;
+    }
     var email = $("login-email").value.trim();
     var pass = $("login-password").value;
     if (!email || !pass) {
