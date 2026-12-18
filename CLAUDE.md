@@ -33,6 +33,8 @@ Plano aprovado em 15/12/2026. O admin do DP define tudo. Cards restritos ficam n
 
 ## Registro de mudanças
 
+- **18/12/2026** — Regras do Firestore publicadas no projeto `painel-dp-a6d6b` (conteúdo de `robo-emails/firestore.rules`, com `usuarios` e `cards`). Pendente: importar os cards no `/admin` e esvaziar `tools-data.js`.
+
 - **15/12/2026** — Fase 3: `/admin` reescrito. Entra com login Firebase (só o e-mail do admin), grava os cards no Firestore (`cards`) em vez de commitar no GitHub, e cada card tem checkboxes de perfis (DP/Gestor/Colaborador). Botão "Importar cards atuais" copia os cards de `tools-data.js` (só para DP). A função `netlify/functions/tools.js` e `ADMIN_PASSWORD`/`GITHUB_TOKEN` não são mais usados pelo admin (podem ser removidos depois). Testado local só até a tela de login (sem senha). PENDENTE: publicar as regras no Firebase; depois importar os cards e esvaziar `tools-data.js` (senão os cards antigos continuam públicos e têm prioridade sobre os do Firestore).
 
 - **15/12/2026** — Fase 2: após o login, `emails-panel.js` lê `usuarios/{email}` e carrega os cards do perfil (e exceções) do Firestore; `app.js` ganhou `window.PainelCards.set()` e junta esses cards aos públicos. Se as regras não estiverem publicadas ou a pessoa não tiver cadastro, mostra só os cards públicos (nada quebra). Botão "Admin" virou "Entrar". Testado local (cards extras aparecem/somem, sem erros). Falta testar com login real após publicar as regras.
